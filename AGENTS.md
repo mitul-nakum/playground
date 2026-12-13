@@ -1,0 +1,4 @@
+- NEVER create temporary `debug_*.py`, `trace_*.py`, or scratch scripts.
+- Only edit `renko_mtrend_indicator.py` and `test_renko_mtrend_indicator.py`.
+- Always run `.venv/bin/pytest test_renko_mtrend_indicator.py -q` to verify changes.
+- Do not stop until all pytest tests pass.

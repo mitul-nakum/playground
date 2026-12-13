@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# .agent/hooks/pre-commit: Staged File TDD Verification Hook
+#
+# Automatically intercepts git commit to:
+# 1. Filter staged files (.dart, .py, .sql) via git diff --cached --diff-filter=ACMR.
+# 2. Skip immediately (sub-100ms) if no code/schema files are staged.
+# 3. Map implementation files to test targets:
+#    - lib/<path>/<name>.dart -> test/<path>/<name>_test.dart
+#    - <app>/<module>.py -> <app>/tests/test_<module>.py or <app>/tests.py
+#    - migrations/*.py or models.py -> triggers PostgreSQL migration drift check
+#    - *.sql -> passes .sql directly to tdd_runner.sh
+# 4. Executes .agent/scripts/tdd_runner.sh strictly on resolved test targets.
+# 5. Aborts commit with non-zero exit code if any test fails.
+# ==============================================================================
+
+set -uo pipefail
+
+export PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH"
+
+# Query staged files (excluding deleted files)
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null || true)"
+if [[ -z "$STAGED_FILES" ]]; then
+    exit 0
+fi
+
+# Locate tdd_runner.sh
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+TDD_RUNNER="$REPO_ROOT/.agent/scripts/tdd_runner.sh"
+
+if [[ ! -f "$TDD_RUNNER" ]]; then
+    if [[ -f ".agent/scripts/tdd_runner.sh" ]]; then
+        TDD_RUNNER=".agent/scripts/tdd_runner.sh"
+    fi
+fi
+
+if [[ ! -x "$TDD_RUNNER" ]]; then
+    echo "[pre-commit] Error: $TDD_RUNNER not found or not executable." >&2
+    exit 1
+fi
+
+TARGETS=()
+TRIGGER_POSTGRES=false
+
+while IFS= read -r file; do
+    [[ -z "$file" ]] && continue
+
+    case "$file" in
+        *.dart)
+            if [[ "$file" =~ _test\.dart$ ]]; then
+                TARGETS+=("$file")
+            elif [[ "$file" =~ ^lib/(.*)\.dart$ ]]; then
+                rel_path="${BASH_REMATCH[1]}"
+                test_candidate="test/${rel_path}_test.dart"
+                if [[ -f "$test_candidate" ]]; then
+                    TARGETS+=("$test_candidate")
+                elif [[ -f "test/$(basename "$rel_path")_test.dart" ]]; then
+                    TARGETS+=("test/$(basename "$rel_path")_test.dart")
+                elif [[ -f "test/${file%.dart}_test.dart" ]]; then
+                    TARGETS+=("test/${file%.dart}_test.dart")
+                fi
+            elif [[ -f "test/${file%.dart}_test.dart" ]]; then
+                TARGETS+=("test/${file%.dart}_test.dart")
+            fi
+            ;;
+        *.py)
+            filename="$(basename "$file")"
+            dir="$(dirname "$file")"
+
+            # Check if models or migrations are modified
+            if [[ "$filename" == "models.py" || "$file" =~ migrations/.*\.py$ ]]; then
+                TRIGGER_POSTGRES=true
+            fi
+
+            if [[ "$filename" =~ ^test_.*\.py$ || "$filename" =~ .*_test\.py$ || "$filename" == "tests.py" ]]; then
+                TARGETS+=("$file")
+            else
+                module_name="${filename%.py}"
+                if [[ -f "$dir/tests/test_${module_name}.py" ]]; then
+                    TARGETS+=("$dir/tests/test_${module_name}.py")
+                elif [[ -f "$dir/test_${module_name}.py" ]]; then
+                    TARGETS+=("$dir/test_${module_name}.py")
+                elif [[ -f "$dir/tests.py" ]]; then
+                    TARGETS+=("$dir/tests.py")
+                elif [[ -d "$dir/tests" ]]; then
+                    TARGETS+=("$dir/tests")
+                fi
+            fi
+            ;;
+        *.sql)
+            TARGETS+=("$file")
+            TRIGGER_POSTGRES=true
+            ;;
+    esac
+done <<< "$STAGED_FILES"
+
+# Fast exit if no code/schema targets detected
+if [[ ${#TARGETS[@]} -eq 0 && "$TRIGGER_POSTGRES" == false ]]; then
+    exit 0
+fi
+
+# Deduplicate targets
+UNIQUE_TARGETS=()
+for t in "${TARGETS[@]}"; do
+    if [[ ! " ${UNIQUE_TARGETS[*]:-} " =~ " ${t} " ]]; then
+        UNIQUE_TARGETS+=("$t")
+    fi
+done
+
+# Run TDD runner on each target
+for target in "${UNIQUE_TARGETS[@]}"; do
+    echo "[pre-commit] Running TDD check on target: $target"
+    if ! "$TDD_RUNNER" "$target"; then
+        echo "" >&2
+        echo "========================================================================" >&2
+        echo "[GIT HOOK BLOCKED: Fix failing TDD checks before committing]" >&2
+        echo "Failed target: $target" >&2
+        echo "========================================================================" >&2
+        exit 1
+    fi
+done
+
+# If models or migrations were staged and no specific sql target, run postgres migration check
+if [[ "$TRIGGER_POSTGRES" == true && ${#UNIQUE_TARGETS[@]} -eq 0 ]]; then
+    echo "[pre-commit] Staged changes contain models/migrations. Running PostgreSQL checks..."
+    if ! "$TDD_RUNNER" --postgres-only; then
+        echo "" >&2
+        echo "========================================================================" >&2
+        echo "[GIT HOOK BLOCKED: Fix failing TDD checks before committing]" >&2
+        echo "Failed: PostgreSQL migration check" >&2
+        echo "========================================================================" >&2
+        exit 1
+    fi
+fi
+
+exit 0

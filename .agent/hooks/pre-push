@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# .agent/hooks/pre-push: Full Stack TDD Verification Hook
+#
+# Automatically intercepts git push to:
+# 1. Inspect commits between remote tracking branch and HEAD (or HEAD~1..HEAD).
+# 2. Identify all affected technology stacks:
+#    - .dart changes -> triggers .agent/scripts/tdd_runner.sh --flutter-only
+#    - .py changes -> triggers .agent/scripts/tdd_runner.sh --django-only
+#    - .sql or migrations/ -> triggers .agent/scripts/tdd_runner.sh --postgres-only
+# 3. Aborts push with non-zero exit code if any stack test suite fails.
+# ==============================================================================
+
+set -uo pipefail
+
+export PATH="/Library/Developer/CommandLineTools/usr/bin:$PATH"
+
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+TDD_RUNNER="$REPO_ROOT/.agent/scripts/tdd_runner.sh"
+
+if [[ ! -f "$TDD_RUNNER" ]]; then
+    if [[ -f ".agent/scripts/tdd_runner.sh" ]]; then
+        TDD_RUNNER=".agent/scripts/tdd_runner.sh"
+    fi
+fi
+
+if [[ ! -x "$TDD_RUNNER" ]]; then
+    echo "[pre-push] Error: $TDD_RUNNER not found or not executable." >&2
+    exit 1
+fi
+
+# Determine files modified in commits being pushed
+DIFF_FILES=""
+if git rev-parse --verify "@{u}" >/dev/null 2>&1; then
+    DIFF_FILES="$(git diff --name-only "@{u}..HEAD" 2>/dev/null || true)"
+fi
+
+if [[ -z "$DIFF_FILES" ]]; then
+    if git rev-parse --verify "HEAD~1" >/dev/null 2>&1; then
+        DIFF_FILES="$(git diff --name-only "HEAD~1..HEAD" 2>/dev/null || true)"
+    else
+        DIFF_FILES="$(git ls-tree -r --name-only HEAD 2>/dev/null || true)"
+    fi
+fi
+
+if [[ -z "$DIFF_FILES" ]]; then
+    exit 0
+fi
+
+HAS_DART=false
+HAS_PYTHON=false
+HAS_POSTGRES=false
+
+while IFS= read -r file; do
+    [[ -z "$file" ]] && continue
+    case "$file" in
+        *.dart)
+            HAS_DART=true
+            ;;
+        *.py)
+            HAS_PYTHON=true
+            if [[ "$file" =~ migrations/.*\.py$ || "$(basename "$file")" == "models.py" ]]; then
+                HAS_POSTGRES=true
+            fi
+            ;;
+        *.sql)
+            HAS_POSTGRES=true
+            ;;
+    esac
+done <<< "$DIFF_FILES"
+
+# Execute test suite across all affected stacks
+if [[ "$HAS_DART" == true ]]; then
+    echo "[pre-push] Detected Flutter/Dart changes. Running Flutter test suite..."
+    if ! "$TDD_RUNNER" --flutter-only; then
+        echo "" >&2
+        echo "========================================================================" >&2
+        echo "[GIT HOOK BLOCKED: Pre-push Flutter TDD checks failed]" >&2
+        echo "========================================================================" >&2
+        exit 1
+    fi
+fi
+
+if [[ "$HAS_PYTHON" == true ]]; then
+    echo "[pre-push] Detected Python/Django changes. Running Python/Django test suite..."
+    if ! "$TDD_RUNNER" --django-only; then
+        echo "" >&2
+        echo "========================================================================" >&2
+        echo "[GIT HOOK BLOCKED: Pre-push Django TDD checks failed]" >&2
+        echo "========================================================================" >&2
+        exit 1
+    fi
+fi
+
+if [[ "$HAS_POSTGRES" == true ]]; then
+    echo "[pre-push] Detected PostgreSQL/schema changes. Running PostgreSQL checks..."
+    if ! "$TDD_RUNNER" --postgres-only; then
+        echo "" >&2
+        echo "========================================================================" >&2
+        echo "[GIT HOOK BLOCKED: Pre-push PostgreSQL checks failed]" >&2
+        echo "========================================================================" >&2
+        exit 1
+    fi
+fi
+
+exit 0
