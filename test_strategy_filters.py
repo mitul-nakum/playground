@@ -55,9 +55,10 @@ def _dummy_bar(
     )
 
 
-def _dummy_regime(*, is_sideways: bool = False) -> RegimeSnapshot:
+def _dummy_regime(*, is_sideways: bool = False, adx: float | None = None) -> RegimeSnapshot:
+    adx_val = adx if adx is not None else (15.0 if is_sideways else 25.0)
     return RegimeSnapshot(
-        adx=15.0 if is_sideways else 25.0,
+        adx=adx_val,
         adx_slope=-1.0 if is_sideways else 1.0,
         bb_width_pct=10.0 if is_sideways else 60.0,
         atr14=400.0,
@@ -223,3 +224,80 @@ def test_min_box_pct_clamps_box_above_percentage_floor() -> None:
     assert results[0].box >= 700.0
     for r in results:
         assert r.box >= 700.0
+
+
+def test_botrend_adx_entry_and_exit_rules() -> None:
+    dates = pd.date_range("2026-01-01", periods=7, freq="30min", tz="UTC")
+    # Bar 0: set_a=1, is_sideways=False, adx=18.0 (< 20.0) -> MUST NOT enter
+    # Bar 1: set_a=1, is_sideways=False, adx=22.0 (>= 20.0) -> enters Long (fills bar 2)
+    # Bar 2: filled Long
+    # Bar 3: botrend flips to -1 (set_b=1, mtrend still 1) -> exits Long (fills bar 4)
+    # Bar 4: flat; set_b=1 with adx=22.0 -> enters Short (fills bar 5)
+    # Bar 5: filled Short
+    # Bar 6: waitit=1 -> exits Short
+    bars = [
+        _dummy_bar(dates[0], 70000.0, mtrend=1, waitit=0, botrend=1, set_a=1),
+        _dummy_bar(dates[1], 70100.0, mtrend=1, waitit=0, botrend=1, set_a=1),
+        _dummy_bar(dates[2], 70200.0, mtrend=1, waitit=0, botrend=1, set_a=0),
+        _dummy_bar(dates[3], 69900.0, mtrend=1, waitit=0, botrend=-1, set_b=1),
+        _dummy_bar(dates[4], 69800.0, mtrend=1, waitit=0, botrend=-1, set_b=1),
+        _dummy_bar(dates[5], 69700.0, mtrend=1, waitit=0, botrend=-1, set_b=0),
+        _dummy_bar(dates[6], 69750.0, mtrend=1, waitit=1, botrend=-1, set_b=0),
+    ]
+    regs = [
+        _dummy_regime(is_sideways=False, adx=18.0),
+        _dummy_regime(is_sideways=False, adx=22.0),
+        _dummy_regime(is_sideways=False, adx=22.0),
+        _dummy_regime(is_sideways=False, adx=22.0),
+        _dummy_regime(is_sideways=False, adx=22.0),
+        _dummy_regime(is_sideways=False, adx=22.0),
+        _dummy_regime(is_sideways=False, adx=22.0),
+    ]
+    strat = _run_scripted_strategy(
+        bars,
+        regs,
+        entry_mode="botrend_adx",
+        stop_mode="none",
+        veto_sideways_entries=True,
+    )
+    opens = [t for t in strat.trades_log if t["pnl"] is None]
+    closed = [t for t in strat.trades_log if t["pnl"] is not None]
+    assert len(opens) == 2
+    assert opens[0]["dt"] == dates[2]  # bar 0 skipped due to adx < 20
+    assert opens[0]["side"] == "buy"
+    assert opens[1]["dt"] == dates[4]
+    assert opens[1]["side"] == "sell"
+    assert len(closed) == 1  # first trade closed on bar 4; second closes on bar 7 (end)
+
+
+def test_mtrend_pullback_requires_mtrend_and_set_alignment() -> None:
+    dates = pd.date_range("2026-01-01", periods=6, freq="30min", tz="UTC")
+    # Bar 0: mtrend=1, set_b=1 (misaligned) -> MUST NOT enter
+    # Bar 1: mtrend=1, set_a=1, is_sideways=False -> enters Long (fills bar 2)
+    # Bar 2: filled Long
+    # Bar 3: mtrend flips to -1 -> exits Long (fills bar 4)
+    # Bar 4..5: flat
+    bars = [
+        _dummy_bar(dates[0], 70000.0, mtrend=1, waitit=0, botrend=-1, set_b=1),
+        _dummy_bar(dates[1], 70100.0, mtrend=1, waitit=0, botrend=1, set_a=1),
+        _dummy_bar(dates[2], 70200.0, mtrend=1, waitit=0, botrend=1, set_a=0),
+        _dummy_bar(dates[3], 69700.0, mtrend=-1, waitit=0, botrend=-1, set_b=0),
+        _dummy_bar(dates[4], 69600.0, mtrend=-1, waitit=0, botrend=-1, set_b=0),
+        _dummy_bar(dates[5], 69500.0, mtrend=-1, waitit=0, botrend=-1, set_b=0),
+    ]
+    regs = [_dummy_regime(is_sideways=False, adx=25.0) for _ in bars]
+    strat = _run_scripted_strategy(
+        bars,
+        regs,
+        entry_mode="mtrend_pullback",
+        stop_mode="none",
+        veto_sideways_entries=True,
+    )
+    opens = [t for t in strat.trades_log if t["pnl"] is None]
+    closed = [t for t in strat.trades_log if t["pnl"] is not None]
+    assert len(opens) == 1
+    assert opens[0]["dt"] == dates[2]
+    assert opens[0]["side"] == "buy"
+    assert len(closed) == 1
+    assert closed[0]["dt"] == dates[4]
+    assert strat.position.size == 0

@@ -36,23 +36,29 @@ def build_ablation_matrix() -> list[AblationConfig]:
         require_botrend_confluence=False,
         min_box_pct=0.0,
     )
+    winning_base = {
+        **base,
+        "exit_on_waitit": True,
+        "veto_sideways_entries": True,
+        "min_box_pct": 0.006,
+    }
     return [
-        AblationConfig("Baseline", dict(base)),
-        AblationConfig("Lever 1A: exit_on_waitit", {**base, "exit_on_waitit": True}),
-        AblationConfig("Lever 1B: exit_on_botrend_flip", {**base, "exit_on_botrend_flip": True}),
-        AblationConfig("Lever 2: veto_sideways_entries", {**base, "veto_sideways_entries": True}),
-        AblationConfig("Lever 3a: min_box_pct=0.004", {**base, "min_box_pct": 0.004}),
-        AblationConfig("Lever 3b: min_box_pct=0.006", {**base, "min_box_pct": 0.006}),
-        AblationConfig("Lever 3c: min_box_pct=0.008", {**base, "min_box_pct": 0.008}),
-        AblationConfig("Lever 4: require_botrend_confluence", {**base, "require_botrend_confluence": True}),
+        AblationConfig("Combined Best (1A+2+3b)", dict(winning_base)),
         AblationConfig(
-            "Combined Best",
-            {
-                **base,
-                "exit_on_waitit": True,
-                "veto_sideways_entries": True,
-                "min_box_pct": 0.006,
-            },
+            "Fast ER (15m only)",
+            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "fast_er"},
+        ),
+        AblationConfig(
+            "MTF 1H ER Veto",
+            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_er"},
+        ),
+        AblationConfig(
+            "MTF 1H ER + 1H Bias",
+            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_er_bias"},
+        ),
+        AblationConfig(
+            "MTF 1H ER + 15m ER",
+            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_and_ltf_er"},
         ),
     ]
 
