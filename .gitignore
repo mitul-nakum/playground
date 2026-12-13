@@ -23,8 +23,11 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-# Data files
+# Data files & generated reports
+data/
+reports/
 *.csv
+*.html
 
 # Ensure .agent directory is tracked
 !.agent/
