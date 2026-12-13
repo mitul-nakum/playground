@@ -10,8 +10,7 @@ import backtrader as bt
 import pandas as pd
 
 from algos import get_algo, list_algos
-from algos.sideways_detector import LiveSidewaysDetector
-from mtf_regime import CausalHTFAggregator
+from algos.mtf_regime import CausalHTFAggregator
 from backtest.data import DEFAULT_DATA_PATH, stream_ticks_to_ohlc
 from backtest.report import DEFAULT_REPORT_PATH, generate_html_report
 
@@ -42,17 +41,19 @@ class RenkoMtrendStrategy(bt.Strategy):
         sideways_mode="off",
         sideways_threshold=65,
         sideways_risk_pct=0.25,
-        min_box_pct=0.0,
-        hard_stop_boxes=0.0,
+        min_box_pct=0.006,
+        hard_stop_boxes=3.0,
         max_entry_adx=0.0,
         be_trigger_boxes=0.0,
         be_offset_boxes=0.15,
-        exit_on_waitit=False,
+        exit_on_waitit=True,
         exit_on_botrend_flip=False,
         veto_sideways_entries=False,
         require_botrend_confluence=False,
-        entry_mode="mtrend",
-        mtf_mode="off",
+        entry_mode="botrend_mtf",
+        mtf_mode="htf_er_bias",
+        htf_minutes=60,
+        er_threshold=0.28,
     )
 
     def __init__(self) -> None:
@@ -69,11 +70,15 @@ class RenkoMtrendStrategy(bt.Strategy):
             breakout_length=self.p.breakout_length,
             min_box_pct=self.p.min_box_pct,
         )
-        self.detector = LiveSidewaysDetector(sideways_threshold=self.p.sideways_threshold)
-        self.mtf_aggregator = CausalHTFAggregator(htf_minutes=60)
+        self.mtf_aggregator = CausalHTFAggregator(
+            htf_minutes=self.p.htf_minutes,
+            er_threshold=self.p.er_threshold,
+        )
         self.results: list[Any] = []
         self.regime_history: list[Any] = []
+        self.mtf_bias_history: list[int] = []
         self.trades_log: list[dict] = []
+        self._last_exit_reason: str = "other"
         self.equity_curve: list[tuple[pd.Timestamp, float]] = []
         self._trade_seq = 0
         self._entry_price: float = 0.0
@@ -107,10 +112,9 @@ class RenkoMtrendStrategy(bt.Strategy):
             close=float(self.data.close[0]),
             volume=float(self.data.volume[0]),
         )
-        regime = self.detector.update(res.open, res.high, res.low, res.close, res.volume)
         mtf_snap = self.mtf_aggregator.update(dt, res.open, res.high, res.low, res.close, res.volume)
         self.results.append(res)
-        self.regime_history.append(regime)
+        self.mtf_bias_history.append(mtf_snap.htf_trend_bias)
         self.equity_curve.append((dt, float(self.broker.getvalue())))
 
         # Manage active Strategy A (sideways mean-reversion) trade first
@@ -123,7 +127,7 @@ class RenkoMtrendStrategy(bt.Strategy):
                     self.close()
             return
 
-        if self.p.entry_mode == "botrend_adx":
+        if self.p.entry_mode in ("botrend_adx", "botrend_mtf"):
             buy_sig = res.set_a == 1
             sell_sig = res.set_b == 1
         elif self.p.entry_mode == "mtrend_pullback":
@@ -153,7 +157,7 @@ class RenkoMtrendStrategy(bt.Strategy):
 
         adx_exhausted = self.p.max_entry_adx > 0 and regime.adx > float(self.p.max_entry_adx)
         adx_too_low = self.p.entry_mode == "botrend_adx" and regime.adx < 20.0
-        req_mtrend = self.p.require_mtrend and self.p.entry_mode != "botrend_adx"
+        req_mtrend = self.p.require_mtrend and self.p.entry_mode not in ("botrend_adx", "botrend_mtf")
         allow_long = (
             (not sideways_blocked)
             and bias_long_ok
@@ -174,16 +178,19 @@ class RenkoMtrendStrategy(bt.Strategy):
         )
 
         # Exit filters evaluated before/alongside entries
-        exit_waitit = self.p.exit_on_waitit or self.p.entry_mode in ("botrend_adx", "mtrend_pullback")
+        exit_waitit = self.p.exit_on_waitit or self.p.entry_mode in ("botrend_adx", "botrend_mtf", "mtrend_pullback")
         if self.position.size != 0 and exit_waitit and res.waitit > 0:
+            self._last_exit_reason = "waitit"
             self.close()
             return
         if self.p.entry_mode == "mtrend_pullback":
             if (self.position.size > 0 and res.mtrend != 1) or (self.position.size < 0 and res.mtrend != -1):
+                self._last_exit_reason = "mtrend_flip"
                 self.close()
                 return
-        if self.p.exit_on_botrend_flip or self.p.entry_mode == "botrend_adx":
+        if self.p.exit_on_botrend_flip or self.p.entry_mode in ("botrend_adx", "botrend_mtf"):
             if self.position.size > 0 and res.botrend == -1:
+                self._last_exit_reason = "botrend_flip"
                 self.close()
                 if allow_short and sell_sig:
                     order_size = self._compute_order_size(res)
@@ -192,6 +199,7 @@ class RenkoMtrendStrategy(bt.Strategy):
                         self.sell(size=order_size)
                 return
             if self.position.size < 0 and res.botrend == 1:
+                self._last_exit_reason = "botrend_flip"
                 self.close()
                 if allow_long and buy_sig:
                     order_size = self._compute_order_size(res)
@@ -350,6 +358,7 @@ class RenkoMtrendStrategy(bt.Strategy):
                     "dt": dt,
                     "price": float(self.data.close[0]),
                     "pnl": float(trade.pnlcomm),
+                    "exit_reason": self._last_exit_reason,
                 }
             )
 

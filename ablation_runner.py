@@ -43,22 +43,43 @@ def build_ablation_matrix() -> list[AblationConfig]:
         "min_box_pct": 0.006,
     }
     return [
-        AblationConfig("Combined Best (1A+2+3b)", dict(winning_base)),
         AblationConfig(
-            "Fast ER (15m only)",
-            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "fast_er"},
+            "MTF 1H ER + 1H Bias (mtrend)",
+            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_er_bias", "htf_minutes": 60},
         ),
         AblationConfig(
-            "MTF 1H ER Veto",
-            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_er"},
+            "botrend_adx",
+            {**winning_base, "entry_mode": "botrend_adx"},
         ),
         AblationConfig(
-            "MTF 1H ER + 1H Bias",
-            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_er_bias"},
+            "botrend + MTF 1H ER + 1H Bias",
+            {
+                **winning_base,
+                "veto_sideways_entries": False,
+                "entry_mode": "botrend_mtf",
+                "mtf_mode": "htf_er_bias",
+                "htf_minutes": 60,
+            },
         ),
         AblationConfig(
-            "MTF 1H ER + 15m ER",
-            {**winning_base, "veto_sideways_entries": False, "mtf_mode": "htf_and_ltf_er"},
+            "botrend + MTF 2H ER + 2H Bias",
+            {
+                **winning_base,
+                "veto_sideways_entries": False,
+                "entry_mode": "botrend_mtf",
+                "mtf_mode": "htf_er_bias",
+                "htf_minutes": 120,
+            },
+        ),
+        AblationConfig(
+            "botrend + MTF 1H ER (no bias)",
+            {
+                **winning_base,
+                "veto_sideways_entries": False,
+                "entry_mode": "botrend_mtf",
+                "mtf_mode": "htf_er",
+                "htf_minutes": 60,
+            },
         ),
     ]
 
@@ -125,9 +146,39 @@ def run_ablation_benchmark(
                 "PF": pf,
                 "Max DD %": max_dd,
                 "Sharpe": sharpe,
+                "_eq": eq,
+                "_closed": all_closed,
             }
         )
     return rows
+
+
+def format_quarterly_table(row: dict[str, Any]) -> str:
+    """Format Q1-Q4 consistency breakdown for a benchmark row."""
+    eq: pd.Series = row["_eq"]
+    closed: list[dict[str, Any]] = row["_closed"]
+    header = (
+        f"{'Quarter':8s} | {'Trades':>6s} | {'Win Rate %':>10s} | "
+        f"{'Return %':>8s} | {'PF':>5s} | {'Max DD %':>8s}"
+    )
+    sep = "-" * len(header)
+    lines = [f"\nQuarterly Consistency Breakdown: {row['Config']}", header, sep]
+    for q in (1, 2, 3, 4):
+        q_months = ((q - 1) * 3 + 1, (q - 1) * 3 + 2, (q - 1) * 3 + 3)
+        q_eq = eq[eq.index.month.isin(q_months)]
+        q_trades = [t for t in closed if t["dt"].month in q_months]
+        wins = [t["pnl"] for t in q_trades if t["pnl"] > 0]
+        losses = [t["pnl"] for t in q_trades if t["pnl"] <= 0]
+        pf = (sum(wins) / abs(sum(losses))) if losses else (float("inf") if wins else 0.0)
+        wr = (len(wins) / len(q_trades) * 100.0) if q_trades else 0.0
+        ret = ((q_eq.iloc[-1] / q_eq.iloc[0] - 1.0) * 100.0) if len(q_eq) >= 2 else 0.0
+        peak = q_eq.cummax()
+        dd = float(((peak - q_eq) / peak * 100.0).max()) if len(q_eq) else 0.0
+        lines.append(
+            f"{'Q' + str(q):8s} | {len(q_trades):6d} | {wr:9.2f}% | "
+            f"{ret:+7.2f}% | {pf:5.2f} | {dd:7.2f}%"
+        )
+    return "\n".join(lines)
 
 
 def format_ablation_table(rows: list[dict[str, Any]]) -> str:
@@ -150,3 +201,5 @@ def format_ablation_table(rows: list[dict[str, Any]]) -> str:
 if __name__ == "__main__":
     results = run_ablation_benchmark()
     print(format_ablation_table(results))
+    top_row = max(results, key=lambda r: (r["PF"], r["Sharpe"]))
+    print(format_quarterly_table(top_row))
