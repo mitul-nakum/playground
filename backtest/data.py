@@ -24,10 +24,27 @@ def stream_ticks_to_ohlc(
     chunksize = 200_000
     seen = 0
     for chunk in pd.read_csv(csv_path, chunksize=chunksize):
+        cols = set(chunk.columns)
+        has_ab_price = "askPrice" in cols and "bidPrice" in cols
+        has_short_ab_price = "ask" in cols and "bid" in cols
+        has_ab_vol = "askVolume" in cols and "bidVolume" in cols
+        has_single_vol = "volume" in cols
+
         for row in chunk.itertuples(index=False):
             ts = int(row.timestamp)
-            mid = 0.5 * (float(row.askPrice) + float(row.bidPrice))
-            vol = float(row.askVolume) + float(row.bidVolume)
+            if has_ab_price:
+                mid = 0.5 * (float(row.askPrice) + float(row.bidPrice))
+            elif has_short_ab_price:
+                mid = 0.5 * (float(row.ask) + float(row.bid))
+            else:
+                mid = float(row.price)
+
+            if has_ab_vol:
+                vol = float(row.askVolume) + float(row.bidVolume)
+            elif has_single_vol:
+                vol = float(row.volume)
+            else:
+                vol = 1.0
             bucket = (ts // tf_ms) * tf_ms
 
             if cur_bucket is None:

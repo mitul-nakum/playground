@@ -113,13 +113,14 @@ class CausalHTFAggregator:
         er_period: int = 10,
         er_threshold: float = 0.28,
         breakout_er: float = 0.45,
+        ema_period: int = 50,
     ) -> None:
         self.htf_minutes = htf_minutes
         self.ltf_detector = FastSidewaysDetector(
-            er_period=er_period, er_threshold=er_threshold, breakout_er=breakout_er
+            er_period=er_period, er_threshold=er_threshold, breakout_er=breakout_er, ema_period=ema_period
         )
         self.htf_detector = FastSidewaysDetector(
-            er_period=er_period, er_threshold=er_threshold, breakout_er=breakout_er
+            er_period=er_period, er_threshold=er_threshold, breakout_er=breakout_er, ema_period=ema_period
         )
         self._cur_bucket: Optional[pd.Timestamp] = None
         self._cur_o: float = 0.0
@@ -136,7 +137,7 @@ class CausalHTFAggregator:
             atr_ratio=1.0,
             ema21=0.0,
             ema21_slope_norm=0.0,
-            is_sideways=False,
+            is_sideways=True,
             breakout_override=False,
             trend_bias=1,
         )

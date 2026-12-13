@@ -49,12 +49,13 @@ def generate_html_report(
 
     # 2. Renko Area (Blue for trend==1, Red for trend==-1)
     if "trend" in df and "icloseprice" in df:
+        valid_iclose = df["icloseprice"].where(df["icloseprice"] > 0)
         up_mask = df["trend"] == 1
         dn_mask = df["trend"] == -1
         fig.add_trace(
             go.Scatter(
                 x=df["datetime"],
-                y=df["icloseprice"].where(up_mask),
+                y=valid_iclose.where(up_mask),
                 mode="lines",
                 line=dict(color="#2196f3", width=1),
                 name="Renko Up",
@@ -65,7 +66,7 @@ def generate_html_report(
         fig.add_trace(
             go.Scatter(
                 x=df["datetime"],
-                y=df["icloseprice"].where(dn_mask),
+                y=valid_iclose.where(dn_mask),
                 mode="lines",
                 line=dict(color="#f44336", width=1),
                 name="Renko Down",
