@@ -83,3 +83,7 @@ When invoked, run `/swarm` in isolated git worktrees with these exact worker rol
   1. Perform a **read-only** audit of the final `git diff`, `python -m unittest` test suite output, Stage A → Stage B → Stage C walk-forward summary metrics, and Web Backtest UI wiring (**never** re-read raw tick CSV/parquet history files).
   2. Audit specifically for: hidden lookahead bias, mid-price or optimistic intrabar fill bugs, curve-fitting across splits, or Stage 3 lot sizing masking weak Stage 1/2 expectancy.
   3. Document the frozen strategy specification and validated parameter defaults in `docs/<name>_strategy.md` as the handoff contract for `algo-live-implementation`.
+
+### 5. Swarm Worktree & Temporary Branch Cleanup (Mandatory)
+- Once all worker changes are merged into the active working branch (e.g. `btc` or `main`), **always** terminate every worker with `swarm(action="kill")` so temporary worktrees are removed.
+- Verify with `git worktree list` and `git branch` that no leftover `swarm-*` worktrees or temporary `swarm-*` branches remain; if any remain, remove them (`git worktree remove --force <path>` and `git branch -D <branch>`).

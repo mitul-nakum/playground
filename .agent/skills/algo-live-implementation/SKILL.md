@@ -86,3 +86,7 @@ When invoked, run `/swarm` in isolated git worktrees with these exact worker rol
      python -m unittest tests/test_<name>_algo.py
      ```
   2. Verify: 100% simulator-to-live parameter/math parity, every MT5 call inside `with mt5_lock:`, worker DB writes wrapped in retry helpers, zero silent `except: pass`, zero secret/credential leakage, complete `setting_schemas.py` + `fieldSteps` synchronization, and up-to-date documentation in `docs/`.
+
+### 5. Swarm Worktree & Temporary Branch Cleanup (Mandatory)
+- Once all worker changes are merged into the active working branch (e.g. `btc` or `main`), **always** terminate every worker with `swarm(action="kill")` so temporary worktrees are removed.
+- Verify with `git worktree list` and `git branch` that no leftover `swarm-*` worktrees or temporary `swarm-*` branches remain; if any remain, remove them (`git worktree remove --force <path>` and `git branch -D <branch>`).
