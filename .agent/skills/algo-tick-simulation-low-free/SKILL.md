@@ -54,6 +54,8 @@ When invoked, run `/swarm` in isolated git worktrees with these exact worker rol
 - **Skills to load**: `backtesting-frameworks`, `risk-manager`, `risk-metrics-calculation`, `python-performance-optimization`
 - **Responsibilities**:
   Build and run Python/CLI tick backtest sweeps across chronological train/validation walk-forward splits strictly in three sequential stages (locate broad stable parameter plateaus, never single-point spikes):
+  - **Mandatory 2024 + Full-History Coverage**: Always include the full available multi-year dataset—specifically **`2024` (`2024-01-01`–`2024-12-31`)**, **`2025`**, and **`2026`** (e.g., train/select on `2024–2025` or `2024`, validate OOS on `2026`, and verify all-years-positive consistency). Never skip `2024` when `2024` tick/1m data exists.
+  - **All-Years-Positive Consistency Gate**: Every finalised combo/sleeve must be profitable in **every calendar year** (`2024 > 0%`, `2025 > 0%`, `2026 > 0%`) before promotion to portfolio combination or live deployment.
   1. **Stage A — Entry Sweep (Fixed Unit Lot + Baseline Exit)**:
      - `wf-sweep-grid`: sweep continuous entry thresholds, volatility/ATR bands, and session windows.
      - `wf-sweep-models`: compare discrete entry confirmations, structural break/sweep rules, and chop/regime filters.
@@ -81,7 +83,7 @@ When invoked, run `/swarm` in isolated git worktrees with these exact worker rol
 - **Skills to load**: `quant-analyst`, `backtesting-frameworks`, `risk-metrics-calculation`
 - **Responsibilities**:
   1. Perform a **read-only** audit of the final `git diff`, `python -m unittest` test suite output, Stage A → Stage B → Stage C walk-forward summary metrics, and Web Backtest UI wiring (**never** re-read raw tick CSV/parquet history files).
-  2. Audit specifically for: hidden lookahead bias, mid-price or optimistic intrabar fill bugs, curve-fitting across splits, or Stage 3 lot sizing masking weak Stage 1/2 expectancy.
+  2. Audit specifically for: hidden lookahead bias, mid-price or optimistic intrabar fill bugs, curve-fitting across splits, missing `2024` validation or negative calendar-year sleeves, or Stage 3 lot sizing masking weak Stage 1/2 expectancy.
   3. Document the frozen strategy specification and validated parameter defaults in `docs/<name>_strategy.md` as the handoff contract for `algo-live-implementation`.
 
 ### 5. Swarm Worktree & Temporary Branch Cleanup (Mandatory)
